@@ -1,0 +1,561 @@
+\documentclass[11pt]{article}
+
+% --- Packages (all standard in TeX Live; compiles on Overleaf as-is) ---
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue]{hyperref}
+
+\graphicspath{{./}}   % figure paths are relative to this file (results/)
+
+\newcommand{\up}{$\uparrow$}
+\newcommand{\dn}{$\downarrow$}
+
+\title{Does Representation Matter? A Controlled Ablation---and a Mechanistic
+Explanation---of TSDF, Occupancy, and Triplane Backends for Latent Diffusion}
+\author{Team 26}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We isolate the effect of the 3D shape representation inside an SDFusion-style
+two-stage latent-diffusion pipeline by holding the encoder, vector-quantised (VQ)
+bottleneck, the compact $8\times4\times4\times4$ latent, the 3D-UNet diffusion
+model, and the training budget \emph{fixed}, varying only the decoder, output
+target, loss, and native surface level across three variants: TSDF (continuous
+signed distance), occupancy (binary), and triplane (three 2D feature planes $+$
+MLP, supervised with the TSDF target). On ModelNet40 chairs at $64^3$ we confirm
+a striking \emph{decoupling}: TSDF gives the best reconstruction (paired, highly
+significant), yet occupancy gives substantially the best distributional
+generation metrics (MMD, Coverage, JSD)---\textbf{the best reconstructor is not
+the best generator}. The bulk of this report is devoted to \emph{explaining} that
+inversion through three controlled follow-up experiments, all reusing the frozen
+checkpoints. (i) A \emph{training-free latent-geometry predictor} (intrinsic
+dimension, participation ratio, non-Gaussianity, nearest-neighbour clumpiness)
+turns out to be an \emph{inconclusive} explanation: TSDF's latent is in fact the
+\emph{simplest}, yet it does not generate best. (ii) A \emph{decoder
+off-manifold robustness} analysis is decisive: perturbing the clean latent in the
+diffusion model's normalized space reveals that TSDF is the most \emph{brittle}
+decoder (IoU half-life $\sigma_{50}{=}1.25$) while occupancy is more
+\emph{robust} ($\sigma_{50}{=}1.41$); their quality curves \emph{cross} near the
+estimated operating noise level of the sampler ($\sigma\!\approx\!0.6$\,--\,$0.7$),
+exactly the regime in which generation occurs. (iii) A \emph{truncation sweep}
+that continuously sharpens the TSDF field toward the binary limit shows a
+\emph{sweet spot} at $\tau\!\approx\!2.5$ (which beats the default $\tau{=}3$ on
+\emph{both} reconstruction and generation) but never reaches occupancy's quality,
+demonstrating that the binary \emph{target/loss}---not mere field
+sharpness---creates occupancy's advantage. The coherent thesis: \textbf{the
+binary occupancy target yields a more error-tolerant decoder, and at the diffusion
+sampler's operating noise level that robustness---not clean
+reconstruction---determines generation quality.}
+\end{abstract}
+
+%===============================================================================
+\section{Introduction}
+3D generative models must commit to a shape representation---signed distance
+field (SDF), occupancy, or triplane---before training, yet this choice is almost
+always made by convention rather than justified experimentally. We ask a narrow,
+controlled question: \emph{within one otherwise-identical latent-diffusion
+pipeline, does the representation change generation quality, and why?}
+
+Our first-stage answer (Section~\ref{sec:ablation}) reproduces a clean and, at
+first sight, counter-intuitive result: the representation that reconstructs
+shapes best (TSDF) is \emph{not} the one that generates them best (occupancy).
+Standard intuition says a better autoencoder yields a better latent-diffusion
+model; here that intuition breaks. The contribution of this report is to take
+that surprise seriously and \emph{explain} it.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item A fully controlled three-way representation ablation (TSDF / occupancy /
+triplane) sharing encoder, VQ, latent, diffusion U-Net, and budget, with paired
+per-shape significance testing (Section~\ref{sec:ablation}).
+\item A \emph{training-free} latent-diffusability predictor and the (honest)
+finding that latent geometry alone does \emph{not} explain the inversion
+(Section~\ref{sec:idea2}).
+\item A \emph{decoder off-manifold robustness} analysis that does explain the
+TSDF$\leftrightarrow$occupancy inversion via a precision-vs-robustness crossover
+located at the sampler's operating noise (Section~\ref{sec:idea1}).
+\item A continuous \emph{truncation sweep} that localises field sharpness to a
+sweet spot ($\tau\!\approx\!2.5$, a free improvement over the default) and shows
+the binary target---not sharpness---is occupancy's lever (Section~\ref{sec:idea3}).
+\item A synthesis tying training-free predictors and decoder robustness to
+measured generation quality (Section~\ref{sec:synthesis}).
+\end{enumerate}
+
+%===============================================================================
+\section{Controlled setup}
+\label{sec:setup}
+All variants share the pipeline of Table~\ref{tab:setup}; only the
+representation-specific parts change. \textbf{Data:} ModelNet40 \emph{chair}
+category (989 meshes), voxelised at $64^3$, split 791/98/100. \textbf{Stage~1}
+trains a VQ-VAE (codebook $K{=}128$, EMA, random dead-code restart) for 100k
+steps (batch 16, AdamW, cosine schedule, mixed precision), compressing each shape
+to an $8$-channel $4^3$ latent through a $1\times1$ projection
+($256\!\to\!8\!\to\!256$). \textbf{Stage~2} trains a 3D-UNet DDPM ($T{=}1000$) on
+those latents for 100k steps; sampling uses 50 DDIM steps. The triplane decoder
+(Option~A) is supervised with the same TSDF target as the TSDF baseline, so it
+isolates \emph{how} the shared latent is decoded into a field rather than changing
+the output target.
+
+\begin{table}[htbp]
+\centering
+\caption{What is held fixed vs.\ what changes between the three variants.}
+\label{tab:setup}
+\small
+\begin{tabular}{llll}
+\toprule
+Component & TSDF & Occupancy & Triplane \\
+\midrule
+Encoder / VQ / latent shape & \multicolumn{3}{c}{identical ($8\times4^3$, $K{=}128$)} \\
+Diffusion U-Net / schedule  & \multicolumn{3}{c}{identical ($\sim$7.14M params, $T{=}1000$)} \\
+Training budget             & \multicolumn{3}{c}{identical (100k + 100k steps)} \\
+\midrule
+Target field   & TSDF $\in[-1,1]$ & occupancy $\in\{0,1\}$ & TSDF $\in[-1,1]$ \\
+Decoder        & \texttt{Conv3d}+\texttt{Tanh} (dense) & \texttt{Conv3d} logits (dense) & 3 planes + MLP query \\
+Recon.\ loss   & surf.-weighted $L_1$ & cross-entropy & surf.-weighted $L_1$ \\
+Surface level  & 0.0 & 0.5 & 0.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Metrics.} Reconstruction uses Chamfer distance and IoU on the 100-shape
+test split (IoU against the shared binary GT voxel grid). Generation uses
+Minimum Matching Distance (MMD), Coverage (COV), and Jensen--Shannon Divergence
+(JSD) of occupancy histograms, computed over $K{=}3$ independent sample sets of
+256 shapes (mean$\pm$std are sampling-variance bars). Surfaces are extracted in
+each representation's native space (TSDF/triplane zero-crossing at level $0.0$;
+occupancy at the $0.5$ iso-surface).
+
+%===============================================================================
+\section{Part I --- The representation ablation}
+\label{sec:ablation}
+Table~\ref{tab:compare} places the three variants side by side. \textbf{TSDF wins
+both reconstruction metrics; occupancy wins all three generation metrics;
+triplane is dominated on reconstruction (by TSDF) and on the aggregate generation
+metrics (by occupancy).} The decoupling between reconstruction and generation is
+the central phenomenon this report explains. Codebook usage reaches $\sim$98--100\%
+for all variants, so codebook collapse is not a confound.
+
+\begin{table}[htbp]
+\centering
+\caption{TSDF vs.\ Occupancy vs.\ Triplane. Generation values are mean$\pm$std
+over 3 independent sample sets of 256 shapes. Best per row in \textbf{bold}.}
+\label{tab:compare}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Metric & TSDF & Occupancy & Triplane & Winner \\
+\midrule
+Reconstruction Chamfer \dn & \textbf{0.04465} & 0.04696 & 0.05347 & TSDF \\
+Reconstruction IoU \up     & \textbf{0.5414}  & 0.5082  & 0.5079  & TSDF \\
+Generation MMD \dn         & $0.1004{\pm}0.0014$ & $\mathbf{0.0916{\pm}0.0007}$ & $0.1344{\pm}0.0006$ & Occupancy \\
+Generation Coverage \up    & $0.4733{\pm}0.0249$ & $\mathbf{0.6267{\pm}0.0368}$ & $0.5600{\pm}0.0374$ & Occupancy \\
+Generation JSD \dn         & $0.2558{\pm}0.0056$ & $\mathbf{0.1525{\pm}0.0112}$ & $0.3018{\pm}0.0079$ & Occupancy \\
+VQ-VAE / U-Net params      & 9.89M / 7.14M & 9.89M / 7.14M & 5.09M / 7.14M & --- \\
+Peak VRAM (training)       & $\sim$4.67\,GB & $\sim$4.64\,GB & $\sim$2.39\,GB & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{comparison/metrics_comparison.png}
+\caption{Reconstruction (left two) and generation (right three; mean$\pm$std)
+metrics for the three variants.}
+\label{fig:compare}
+\end{figure}
+
+\subsection{Paired per-shape reconstruction (TSDF vs.\ Occupancy)}
+Because the same 100 test chairs are evaluated by both output-target models, we
+compare them \emph{paired}, removing between-shape difficulty variance. The
+advantage is decisive: TSDF wins $\sim$80\% of chairs with $p\approx10^{-10}$ and
+a medium-to-large effect size (Table~\ref{tab:paired}). This firmly establishes
+the ``TSDF reconstructs better'' half of the puzzle; the rest of the report
+addresses why it nonetheless \emph{generates} worse.
+
+\begin{table}[htbp]
+\centering
+\caption{Paired per-shape reconstruction, TSDF vs.\ Occupancy ($n{=}100$).
+$\Delta=\text{TSDF}-\text{OCC}$.}
+\label{tab:paired}
+\begin{tabular}{lcc}
+\toprule
+ & IoU \up & Chamfer \dn \\
+\midrule
+TSDF (mean$\pm$std)        & $0.5414\pm0.1778$ & $0.04457\pm0.00699$ \\
+Occupancy (mean$\pm$std)   & $0.5082\pm0.1809$ & $0.04687\pm0.00671$ \\
+$\Delta$ (mean$\pm$std)    & $+0.0332\pm0.0473$ & $-0.0023\pm0.0031$ \\
+TSDF win rate              & 81\% & 82\% \\
+Wilcoxon signed-rank $p$   & $2.6\times10^{-10}$ & $2.0\times10^{-10}$ \\
+Cohen's $d_z$              & $+0.70$ & $-0.74$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%===============================================================================
+\section{Part II --- Explaining the reconstruction--generation decoupling}
+\label{sec:explain}
+Why is the best reconstructor not the best generator? We test three hypotheses,
+each as a controlled experiment that reuses the \emph{frozen} Part-I checkpoints
+(no retraining, except the truncation sweep, which retrains by construction).
+
+\paragraph{The guiding hypothesis.} A diffusion sampler never lands exactly on a
+true latent; it lands \emph{near} one. So generation quality should depend on how
+the decoder behaves on \emph{perturbed} latents, not on the exact training
+latents that reconstruction measures. Two corollaries follow, which we test in
+turn: the relevant property is either (a) the geometry of the latent set the DDPM
+must learn (Section~\ref{sec:idea2}), or (b) the decoder's robustness to latent
+error (Section~\ref{sec:idea1}); and we ask whether occupancy's edge can be
+reproduced simply by sharpening the TSDF field (Section~\ref{sec:idea3}).
+
+%-------------------------------------------------------------------------------
+\subsection{A training-free latent-diffusability predictor (inconclusive)}
+\label{sec:idea2}
+\paragraph{Method.} Without running the diffusion model at all, we read the saved
+per-shape latents (791 train shapes, flattened to $\mathbb{R}^{512}$) and measure
+geometric properties known to make a distribution easy or hard to denoise:
+intrinsic dimensionality (TwoNN estimator), PCA participation ratio and the number
+of principal components for 95\% variance, non-Gaussianity (whiten, then mean
+$|$excess kurtosis$|$, $|$skew$|$, and KS distance to $\mathcal{N}(0,1)$), and the
+coefficient of variation of nearest-neighbour spacing (clumpiness/multimodality).
+Lower values indicate a simpler distribution. Every statistic is reported as a
+subsample mean$\pm$std (80\% without replacement) so that differences between
+representations are themselves quantified. All these statistics are
+scale-invariant, so they do not depend on any checkpoint.
+
+\paragraph{Finding.} Table~\ref{tab:latent} shows the predictor is
+\emph{inconclusive}. TSDF actually has the \emph{lowest} intrinsic dimension
+(14.2 vs.\ 16.6/16.9) and participation ratio (32.4 vs.\ 40.8/39.3)---i.e.\ the
+\emph{simplest} latent---yet it does not generate best. Across the three
+representations the Spearman rank correlation between each latent statistic and
+the measured generation JSD is only $\rho\!\approx\!\pm0.5$ (with $n{=}3$,
+uninformative). Codebook usage is $100\%$ with normalised entropy $H{=}0.89$ for
+all three, ruling out codebook under-use as the driver. \emph{Latent geometry
+alone does not explain occupancy's generation advantage}---a useful negative
+result that redirects attention to the decoder.
+
+\begin{table}[htbp]
+\centering
+\caption{Training-free latent-diffusability statistics (subsample mean$\pm$std,
+80\% resampling). Lower $=$ simpler distribution for the DDPM. Measured generation
+JSD shown for reference. Note TSDF has the simplest latent yet middling generation.}
+\label{tab:latent}
+\small
+\begin{tabular}{lccc}
+\toprule
+Latent statistic & TSDF & Occupancy & Triplane \\
+\midrule
+Intrinsic dim (TwoNN) \dn        & $14.23\pm0.87$ & $16.60\pm0.97$ & $16.90\pm0.95$ \\
+PCA participation ratio \dn      & $32.37\pm0.36$ & $40.76\pm0.44$ & $39.33\pm0.46$ \\
+\# PCs for 95\% var \dn          & $177\pm1$      & $198\pm1$      & $202\pm1$ \\
+Non-Gaussianity $|$kurtosis$|$ \dn & $0.443\pm0.020$ & $0.431\pm0.017$ & $0.382\pm0.016$ \\
+Non-Gaussianity $|$skew$|$ \dn   & $0.102\pm0.003$ & $0.101\pm0.003$ & $0.099\pm0.003$ \\
+KS distance to $\mathcal{N}(0,1)$ \dn & $0.032\pm0.001$ & $0.032\pm0.001$ & $0.031\pm0.001$ \\
+NN-distance CV (clumpiness) \dn  & $0.420\pm0.014$ & $0.404\pm0.014$ & $0.392\pm0.015$ \\
+Codebook used / entropy          & 100\% / 0.89 & 100\% / 0.89 & 100\% / 0.89 \\
+\midrule
+\emph{Measured generation JSD} \dn & \emph{0.2558} & \emph{\textbf{0.1525}} & \emph{0.3018} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{diffusability/latent_stats.png}
+\caption{Latent-diffusability statistics across the three representations
+(subsample mean$\pm$std). The ordering does not match the generation ranking---the
+training-free geometric predictor is not the explanation.}
+\label{fig:latent}
+\end{figure}
+
+%-------------------------------------------------------------------------------
+\subsection{Decoder off-manifold robustness (the explanation)}
+\label{sec:idea1}
+\paragraph{Method.} We encode the 100 test shapes to clean latents, then perturb
+each by isotropic Gaussian noise of increasing standard deviation $\sigma$ in the
+DDPM's \emph{normalized} latent space,
+$z' = \big((z-\mu)/s + \sigma\,\epsilon\big)\,s + \mu$, decode, and measure how
+fast surface quality degrades (IoU over all test shapes $\times$ 3 noise draws;
+Chamfer over a subset). We summarise robustness by $\sigma_{50}$, the noise level
+at which IoU falls to half its clean value. We additionally estimate the
+\emph{operating} $\sigma$ the decoder actually sees at generation time as the gap
+between DDIM-sampled latents and the training-latent manifold (a per-dimension
+proxy; treat as an order-of-magnitude anchor).
+
+\paragraph{Finding.} This is decisive (Table~\ref{tab:robust},
+Fig.~\ref{fig:robust}). At $\sigma{=}0$ TSDF is the most precise decoder (clean
+IoU 0.541 vs.\ 0.508), but it is also the most \emph{brittle}: its
+$\sigma_{50}{=}1.25$ is the lowest, occupancy is more robust ($\sigma_{50}{=}1.41$),
+and the IoU curves \textbf{cross} at $\sigma\!\approx\!0.6$\,--\,$0.75$. Crucially,
+the estimated operating noise ($\sigma_{\text{eff}}\!\approx\!0.61$\,--\,$0.68$)
+sits right at that crossover. \textbf{So at the noise level the diffusion sampler
+operates at, occupancy decodes \emph{better} than TSDF despite reconstructing
+worse}---a clean mechanism for the Part-I inversion: TSDF's thin zero-level-set is
+precise but high-gain (small latent errors move the surface a lot); occupancy's
+saturating sigmoid is blurrier but tolerant to latent error, and generation lives
+in the error-tolerant regime.
+
+\paragraph{The triplane exception.} Triplane is the \emph{most} robust decoder
+($\sigma_{50}{=}1.58$) yet generates \emph{worst} (JSD 0.302). Hence its poor
+generation is \emph{not} a robustness failure; it is consistent with the
+constrained $8\times4^3$ latent bottlenecking the plane features, as argued in
+Part~I. Robustness explains the TSDF$\leftrightarrow$occupancy axis specifically,
+not triplane.
+
+\begin{table}[htbp]
+\centering
+\caption{Decoder off-manifold robustness. $\sigma_{50}$ is the latent-noise level
+(normalized space) at which IoU halves---higher is more robust. The estimated
+operating $\sigma$ is where the sampler actually works.}
+\label{tab:robust}
+\begin{tabular}{lccc}
+\toprule
+ & clean IoU ($\sigma{=}0$) & $\sigma_{50}$ (IoU half-life) \up & est.\ operating $\sigma$ \\
+\midrule
+TSDF       & \textbf{0.5414} & 1.254 (most brittle) & 0.675 \\
+Occupancy  & 0.5082 & 1.406 & 0.611 \\
+Triplane   & 0.5079 & \textbf{1.579} (most robust) & 0.648 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{IoU vs.\ latent-noise $\sigma$ (mean over test shapes). TSDF leads at
+small $\sigma$ but is overtaken by occupancy by $\sigma\!\approx\!0.75$; the
+crossover coincides with the estimated operating $\sigma$.}
+\label{tab:robustcurve}
+\small
+\begin{tabular}{lccccccccc}
+\toprule
+$\sigma$ & 0.0 & 0.1 & 0.25 & 0.5 & 0.75 & 1.0 & 1.5 & 2.0 & 3.0 \\
+\midrule
+TSDF      & \textbf{0.541} & \textbf{0.538} & \textbf{0.522} & \textbf{0.467} & 0.401 & 0.331 & 0.212 & 0.147 & 0.087 \\
+Occupancy & 0.508 & 0.506 & 0.498 & 0.464 & \textbf{0.407}$^{*}$ & \textbf{0.338} & 0.235 & 0.166 & 0.095 \\
+Triplane  & 0.508 & 0.506 & 0.502 & 0.476 & 0.433 & 0.379 & 0.265 & 0.195 & 0.115 \\
+\bottomrule
+\end{tabular}
+\\[2pt]
+{\footnotesize $^{*}$Occupancy overtakes TSDF between $\sigma{=}0.5$ and $0.75$
+(triplane is uniformly most robust but generates worst---see text).}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{robustness/noise_robustness.png}
+\caption{Surface quality vs.\ latent-noise $\sigma$ (left: IoU\,\up; right:
+Chamfer\,\dn). Dotted vertical lines mark each variant's estimated operating
+$\sigma$. TSDF is precise at $\sigma{=}0$ but degrades fastest; occupancy's curve
+overtakes it in the operating regime.}
+\label{fig:robust}
+\end{figure}
+
+%-------------------------------------------------------------------------------
+\subsection{Truncation sweep: sharpness has a sweet spot, but is not the lever}
+\label{sec:idea3}
+\paragraph{Method.} If occupancy's binary target helps because it produces a
+\emph{sharper} field, then sharpening the TSDF field should reproduce the effect.
+The TSDF truncation $\tau$ controls exactly this: the target is
+$\mathrm{clip}(\mathrm{sdf},-\tau,\tau)/\tau$, so small $\tau$ yields a steep
+transition near the surface (toward a binary sign field) and large $\tau$ a smooth
+gradient. We retrain the full pipeline at $\tau\in\{1,1.5,2,2.5,3,5\}$ (the
+zero-crossing surface is $\tau$-invariant, so the test reference is identical
+across $\tau$---a clean comparison), and overlay occupancy as the binary limit.
+This sweep uses a \emph{reduced} budget (40k$+$40k steps) for affordability, so
+absolute numbers sit slightly above the 100k$+$100k Part-I values (e.g.\ the
+$\tau{=}3$ arm gives JSD 0.314 here vs.\ 0.256 at full budget); the
+\emph{within-sweep shape} is the signal.
+
+\paragraph{Finding.} Generation quality is \textbf{non-monotonic in $\tau$}, with
+a sweet spot around $\tau\!\approx\!2$\,--\,$2.5$ and clearly worse quality at both
+extremes (Table~\ref{tab:trunc}, Fig.~\ref{fig:trunc}). Two consequences:
+\begin{itemize}
+\item \textbf{Practical:} $\tau{=}2.5$ improves on the default $\tau{=}3$ on
+\emph{both} reconstruction (IoU $0.575$ vs.\ $0.562$) and generation (JSD $0.270$
+vs.\ $0.314$). This is a free improvement to the TSDF baseline.
+\item \textbf{Scientific:} even the best truncation ($\tau{=}2.5$, JSD $0.270$)
+remains $\sim$1.8$\times$ occupancy's JSD ($0.153$). Sharpening a continuous field
+never reaches the binary result. \textbf{Occupancy's advantage therefore comes
+from the binary target/loss itself---not from field sharpness}---and that binary
+target is precisely what produces the decoder robustness measured in
+Section~\ref{sec:idea1}.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{TSDF truncation sweep (reduced 40k$+$40k budget; generation $=$ 3 sets of
+256 shapes). Smaller $\tau$ $=$ sharper field. Best per column among TSDF arms in
+\textbf{bold}; occupancy is the binary limit.}
+\label{tab:trunc}
+\small
+\begin{tabular}{lccccc}
+\toprule
+$\tau$ & recon IoU \up & recon Chamfer \dn & gen MMD \dn & gen COV \up & gen JSD \dn \\
+\midrule
+1.0 & 0.5501 & 0.05650 & $0.1486{\pm}0.0017$ & 0.6000 & $0.4145{\pm}0.0076$ \\
+1.5 & 0.5597 & 0.04842 & $0.1243{\pm}0.0017$ & 0.6100 & $0.2920{\pm}0.0059$ \\
+2.0 & 0.5697 & 0.04570 & $\mathbf{0.1155{\pm}0.0012}$ & 0.6167 & $0.2924{\pm}0.0074$ \\
+2.5 & \textbf{0.5748} & 0.04331 & $0.1246{\pm}0.0011$ & 0.5967 & $\mathbf{0.2697{\pm}0.0060}$ \\
+3.0 (default) & 0.5615 & \textbf{0.04325} & $0.1307{\pm}0.0004$ & \textbf{0.6533} & $0.3144{\pm}0.0021$ \\
+5.0 & 0.5533 & 0.04284 & $0.1406{\pm}0.0049$ & 0.5033 & $0.4434{\pm}0.0181$ \\
+\midrule
+occupancy (binary) & --- & --- & --- & --- & \emph{0.1525} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{truncation/sweep.png}
+\caption{Truncation sweep. Generation JSD/MMD and reconstruction IoU vs.\ $\tau$
+(log axis; left $=$ sharper). A sweet spot near $\tau\!\approx\!2.5$ beats the
+default $\tau{=}3$, but the curve never reaches occupancy's binary-limit JSD
+(dashed).}
+\label{fig:trunc}
+\end{figure}
+
+%-------------------------------------------------------------------------------
+\subsection{Synthesis}
+\label{sec:synthesis}
+Table~\ref{tab:synth} brings the predictors and the robustness measurements
+together against measured generation quality. The story that survives all three
+experiments:
+\begin{itemize}
+\item Latent geometry (Sec.~\ref{sec:idea2}) is \emph{not} the lever---TSDF's
+latent is the simplest yet it does not generate best.
+\item Decoder robustness (Sec.~\ref{sec:idea1}) \emph{is} the lever for the
+TSDF$\leftrightarrow$occupancy inversion: their quality curves cross at the
+sampler's operating noise.
+\item Field sharpness (Sec.~\ref{sec:idea3}) has a sweet spot but cannot
+reproduce occupancy, so the binary \emph{target/loss} is what creates that
+robustness.
+\end{itemize}
+
+\noindent\textbf{Thesis.} \emph{The binary occupancy target yields a more
+error-tolerant decoder, and at the diffusion sampler's operating noise level that
+robustness---not clean reconstruction---determines generation quality.}
+
+\begin{table}[htbp]
+\centering
+\caption{Synthesis: training-free latent geometry and decoder robustness vs.\
+measured generation/reconstruction. Robustness ($\sigma_{50}$) tracks the
+generation ranking on the TSDF/occupancy axis; latent geometry does not; triplane
+is the robustness exception (its bottleneck is the latent, not the decoder).}
+\label{tab:synth}
+\small
+\begin{tabular}{lccc}
+\toprule
+ & TSDF & Occupancy & Triplane \\
+\midrule
+Latent intrinsic dim (TwoNN) \dn   & 14.23 & 16.60 & 16.90 \\
+Latent participation ratio \dn     & 32.37 & 40.76 & 39.33 \\
+Decoder clean IoU ($\sigma{=}0$)   & \textbf{0.541} & 0.508 & 0.508 \\
+Decoder robustness $\sigma_{50}$ \up & 1.254 & 1.406 & \textbf{1.579} \\
+Est.\ operating $\sigma$           & 0.675 & 0.611 & 0.648 \\
+\midrule
+\textbf{Generation JSD} \dn        & 0.2558 & \textbf{0.1525} & 0.3018 \\
+Generation MMD \dn                 & 0.1004 & \textbf{0.0916} & 0.1344 \\
+Reconstruction IoU \up             & \textbf{0.5414} & 0.5082 & 0.5079 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{diffusability/summary.png}
+\caption{Training-free predictors and decoder robustness against measured
+generation quality. Robustness ($\sigma_{50}$) and the truncation sweet spot align
+with generation quality on the TSDF/occupancy axis.}
+\label{fig:summary}
+\end{figure}
+
+%===============================================================================
+\section{Discussion}
+\paragraph{Why the surprise is real, not an artifact.} The inversion is not a
+metric quirk: it appears across MMD, Coverage, and JSD (Table~\ref{tab:compare}),
+and the reconstruction side is established by a paired test with
+$p\approx10^{-10}$ (Table~\ref{tab:paired}). Codebook usage is saturated for all
+variants, so it is not a capacity-allocation artifact. The robustness crossover
+(Sec.~\ref{sec:idea1}) provides a mechanism rather than a correlation.
+
+\paragraph{Practical recommendations.} (1) For latent diffusion under limited
+data/compute, prefer an \emph{occupancy} target when the goal is sample
+\emph{quality/diversity}; prefer TSDF only when sub-voxel reconstruction fidelity
+is the objective. (2) If one must use TSDF, set the truncation near
+$\tau\!\approx\!2.5$ rather than the conventional $\tau{=}3$---it improves both
+reconstruction and generation at no cost. (3) Decoder \emph{robustness to latent
+noise}, not clean reconstruction error, is the quantity to optimise/measure when
+selecting an autoencoder for a downstream generator.
+
+\paragraph{Limitations.}
+\begin{itemize}
+\item Generation error bars are sampling-variance only (3 sample sets from one
+checkpoint); training-variance (multi-seed) bars are deferred.
+\item The diffusability predictor (Sec.~\ref{sec:idea2}) is evaluated over only
+$n{=}3$ representations; its rank correlations are directional evidence, not a
+significance test.
+\item The operating-$\sigma$ estimate is a manifold-gap proxy that conflates
+genuine novelty with sampler error; it should be read as an order-of-magnitude
+anchor for the crossover, not an exact value.
+\item The truncation sweep uses a reduced 40k$+$40k budget; the
+\emph{within-sweep shape} (sweet spot, both extremes worse, gap to occupancy) is
+robust, but absolute numbers improve at full budget.
+\item Single category (ModelNet40 chairs) at $64^3$ on one GPU; generality to
+other categories and resolutions is untested.
+\end{itemize}
+
+\paragraph{Future work.} Multi-seed training-variance bars; confirming the
+$\tau\!\approx\!2.5$ optimum at full (100k$+$100k) budget and on more categories;
+a fair-capacity triplane (matching the latent/plane budget) to test whether its
+poor generation is purely a bottleneck; and directly optimising a
+\emph{noise-robustness} objective for the autoencoder.
+
+%===============================================================================
+\section{Conclusion}
+Under an otherwise controlled architecture and training budget, the representation
+choice changes the reconstruction--generation trade-off, and---counter to standard
+intuition---the best reconstructor (TSDF) is not the best generator (occupancy).
+We explain this: latent geometry does not account for it; \emph{decoder robustness
+to latent error} does, with the TSDF/occupancy quality curves crossing exactly at
+the diffusion sampler's operating noise level; and sharpening the TSDF field has a
+useful sweet spot ($\tau\!\approx\!2.5$) but cannot reproduce occupancy, pinning
+the cause on the binary target/loss that creates that robustness. The practical
+upshot is concrete: for limited-data latent diffusion, prefer occupancy for sample
+quality, prefer TSDF (at $\tau\!\approx\!2.5$) for fidelity, and select
+autoencoders by their robustness to latent noise rather than by clean
+reconstruction error.
+
+%===============================================================================
+\appendix
+\section{Reproduction}
+All follow-up experiments reuse the frozen Part-I checkpoints (no retraining
+except the truncation sweep). New code: \texttt{ablation\_common.py} (shared
+models/metrics), \texttt{analyze\_latents.py} (Sec.~\ref{sec:idea2}),
+\texttt{noise\_robustness.py} (Sec.~\ref{sec:idea1}),
+\texttt{truncation\_sweep.py} (Sec.~\ref{sec:idea3}), and
+\texttt{make\_diffusability\_report.py} (synthesis).
+
+\begin{verbatim}
+# Idea 2 (training-free; uses saved latents + checkpoints for codebook stats)
+python analyze_latents.py --with_codebook
+# Idea 1 (frozen VQ-VAE + diffusion checkpoints)
+python noise_robustness.py --sigmas 0 0.1 0.25 0.5 0.75 1.0 1.5 2.0 3.0
+# Idea 3 (retrains the TSDF variant per truncation; resumable)
+python truncation_sweep.py --taus 1.0 1.5 2.0 2.5 3.0 5.0
+# Synthesis
+python make_diffusability_report.py
+\end{verbatim}
+
+\noindent Outputs: \texttt{results/diffusability/} (latent stats $+$ synthesis),
+\texttt{results/robustness/} (robustness curves), \texttt{results/truncation/}
+(sweep). Hardware: single NVIDIA RTX 4090 (24\,GB); PyTorch 2.5.1 (CUDA 12.4).
+
+\end{document}

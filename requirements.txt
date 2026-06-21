@@ -1,0 +1,18 @@
+# PyTorch CUDA wheels — installed separately from the cu124 index in setup
+# torch==2.5.1
+# torchvision==0.20.1
+
+# Core scientific stack
+numpy
+scipy
+scikit-image
+trimesh
+matplotlib
+tqdm
+pyyaml
+tensorboard
+
+# Jupyter execution
+jupyter
+nbconvert
+ipykernel

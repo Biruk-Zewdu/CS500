@@ -1,0 +1,9 @@
+metric,tsdf,occupancy,triplane
+Reconstruction Chamfer,0.044649,0.046959,0.053469
+Reconstruction IoU,0.541437,0.508212,0.507927
+Generation MMD,0.100440+-0.001379,0.091552+-0.000693,0.134433+-0.000643
+Generation Coverage,0.473333+-0.024944,0.626667+-0.036818,0.560000+-0.037417
+Generation JSD,0.255807+-0.005562,0.152516+-0.011216,0.301761+-0.007877
+VQ-VAE params (M),9.89,9.89,5.09
+UNet params (M),7.14,7.14,7.14
+Peak VRAM (MB, eval),231,231,215

@@ -1,0 +1,62 @@
+{
+  "representation": "triplane",
+  "config": {
+    "n_gen_per_set": 256,
+    "k_sets": 3,
+    "n_points": 2048,
+    "jsd_grid": 28,
+    "ddim_steps": 50,
+    "seed": 0,
+    "surface_space": "native per-representation (marching cubes @ level 0.0)"
+  },
+  "reconstruction": {
+    "chamfer": 0.053469039760529996,
+    "iou": 0.5079274478997573,
+    "n_test": 100
+  },
+  "generation": {
+    "mmd": {
+      "mean": 0.13443294167518616,
+      "std": 0.0006428646777747541,
+      "note": "lower is better"
+    },
+    "cov": {
+      "mean": 0.5599999999999999,
+      "std": 0.0374165738677394,
+      "note": "higher is better (0-1)"
+    },
+    "jsd": {
+      "mean": 0.301760910695731,
+      "std": 0.007877291193064847,
+      "note": "lower is better (bits)"
+    },
+    "per_set": {
+      "mmd": [
+        0.1338508129119873,
+        0.13411922752857208,
+        0.13532878458499908
+      ],
+      "cov": [
+        0.57,
+        0.6,
+        0.51
+      ],
+      "jsd": [
+        0.3046427952980075,
+        0.2910007071221058,
+        0.3096392296670799
+      ],
+      "valid": [
+        255,
+        253,
+        254
+      ]
+    },
+    "reference_set_size": 100
+  },
+  "compute": {
+    "peak_vram_mb_eval": 215,
+    "vqvae_params_m": 5.09,
+    "unet_params_m": 7.14
+  }
+}

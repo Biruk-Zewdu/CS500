@@ -1,0 +1,222 @@
+{
+  "config": {
+    "reps": [
+      "tsdf",
+      "occupancy",
+      "triplane"
+    ],
+    "data_root": "data_modelnet",
+    "out": "results/diffusability",
+    "subsample_frac": 0.8,
+    "n_boot": 100,
+    "with_codebook": true,
+    "seed": 0
+  },
+  "reps": {
+    "tsdf": {
+      "n_shapes": 791,
+      "latent_dim": 512,
+      "point_estimate": {
+        "intrinsic_dim_twonn": 13.952410584171195,
+        "pca_participation_ratio": 32.66568010331701,
+        "pca_n_comp_90": 131,
+        "pca_n_comp_95": 187,
+        "nongauss_excess_kurtosis": 0.4629391386067798,
+        "nongauss_abs_skew": 0.0930080616224964,
+        "nongauss_ks_to_normal": 0.029179095308883195,
+        "nn_dist_mean": 18.439824392408084,
+        "nn_dist_cv": 0.4463726670241872,
+        "numerical_rank": 510
+      },
+      "subsample_mean_std": {
+        "intrinsic_dim_twonn": [
+          14.226262918598042,
+          0.8658422446017426
+        ],
+        "pca_participation_ratio": [
+          32.36533653954661,
+          0.3598495042975586
+        ],
+        "pca_n_comp_90": [
+          124.52,
+          0.7277362159464101
+        ],
+        "pca_n_comp_95": [
+          176.56,
+          0.9090654541890811
+        ],
+        "nongauss_excess_kurtosis": [
+          0.4425885350918555,
+          0.019576544489463207
+        ],
+        "nongauss_abs_skew": [
+          0.1015358602514385,
+          0.003395241602438793
+        ],
+        "nongauss_ks_to_normal": [
+          0.032140684103747756,
+          0.00060987882607976
+        ],
+        "nn_dist_mean": [
+          19.091049629299835,
+          0.2043660214740341
+        ],
+        "nn_dist_cv": [
+          0.419574972056142,
+          0.014223602288627232
+        ],
+        "numerical_rank": [
+          503.05,
+          1.116915395184434
+        ]
+      },
+      "gen_jsd": 0.25580703563893076,
+      "codebook": {
+        "codebook_used": 128,
+        "codebook_frac": 1.0,
+        "codebook_entropy_norm": 0.8925435711971025
+      }
+    },
+    "occupancy": {
+      "n_shapes": 791,
+      "latent_dim": 512,
+      "point_estimate": {
+        "intrinsic_dim_twonn": 16.622826068502796,
+        "pca_participation_ratio": 41.26818752483624,
+        "pca_n_comp_90": 153,
+        "pca_n_comp_95": 211,
+        "nongauss_excess_kurtosis": 0.4465463617916743,
+        "nongauss_abs_skew": 0.09174578784043515,
+        "nongauss_ks_to_normal": 0.028936093261208218,
+        "nn_dist_mean": 22.470569022477097,
+        "nn_dist_cv": 0.43053874889559707,
+        "numerical_rank": 511
+      },
+      "subsample_mean_std": {
+        "intrinsic_dim_twonn": [
+          16.594778732862466,
+          0.9664293847379893
+        ],
+        "pca_participation_ratio": [
+          40.7643707345249,
+          0.4437874819143529
+        ],
+        "pca_n_comp_90": [
+          144.2,
+          0.8944271909999159
+        ],
+        "pca_n_comp_95": [
+          198.27,
+          1.056929515152264
+        ],
+        "nongauss_excess_kurtosis": [
+          0.4314245395230269,
+          0.016861459612016634
+        ],
+        "nongauss_abs_skew": [
+          0.1010068353305609,
+          0.0030456802849104167
+        ],
+        "nongauss_ks_to_normal": [
+          0.03205894292650183,
+          0.0006221691808524558
+        ],
+        "nn_dist_mean": [
+          23.203135811637946,
+          0.23846308213930298
+        ],
+        "nn_dist_cv": [
+          0.4037807184579517,
+          0.014482884825872488
+        ],
+        "numerical_rank": [
+          507.72,
+          0.8611620056644395
+        ]
+      },
+      "gen_jsd": 0.15251596821841512,
+      "codebook": {
+        "codebook_used": 128,
+        "codebook_frac": 1.0,
+        "codebook_entropy_norm": 0.8889232190055633
+      }
+    },
+    "triplane": {
+      "n_shapes": 791,
+      "latent_dim": 512,
+      "point_estimate": {
+        "intrinsic_dim_twonn": 16.69446790343135,
+        "pca_participation_ratio": 39.756176567110614,
+        "pca_n_comp_90": 156,
+        "pca_n_comp_95": 216,
+        "nongauss_excess_kurtosis": 0.3678701823364888,
+        "nongauss_abs_skew": 0.08784887065879209,
+        "nongauss_ks_to_normal": 0.027617067123639098,
+        "nn_dist_mean": 18.053374577532512,
+        "nn_dist_cv": 0.41868492851120553,
+        "numerical_rank": 512
+      },
+      "subsample_mean_std": {
+        "intrinsic_dim_twonn": [
+          16.904176691645095,
+          0.9483661331181675
+        ],
+        "pca_participation_ratio": [
+          39.32838991108131,
+          0.4603241489035101
+        ],
+        "pca_n_comp_90": [
+          146.29,
+          0.8636550237218562
+        ],
+        "pca_n_comp_95": [
+          202.45,
+          0.9937303457175896
+        ],
+        "nongauss_excess_kurtosis": [
+          0.3817373119775901,
+          0.015819382338275588
+        ],
+        "nongauss_abs_skew": [
+          0.09911193240660725,
+          0.0033718600518667396
+        ],
+        "nongauss_ks_to_normal": [
+          0.03082772061800767,
+          0.0006340455789395469
+        ],
+        "nn_dist_mean": [
+          18.63428627615319,
+          0.18818027766724485
+        ],
+        "nn_dist_cv": [
+          0.39216698642497,
+          0.014531970135785612
+        ],
+        "numerical_rank": [
+          511.83,
+          0.375632799419859
+        ]
+      },
+      "gen_jsd": 0.301760910695731,
+      "codebook": {
+        "codebook_used": 128,
+        "codebook_frac": 1.0,
+        "codebook_entropy_norm": 0.8853928295056566
+      }
+    }
+  },
+  "rank_corr_with_gen_jsd": {
+    "intrinsic_dim_twonn": 0.5,
+    "pca_participation_ratio": -0.5,
+    "pca_n_comp_90": 0.5,
+    "pca_n_comp_95": 0.5,
+    "nongauss_excess_kurtosis": -0.5,
+    "nongauss_abs_skew": -0.5,
+    "nongauss_ks_to_normal": -0.5,
+    "nn_dist_mean": -1.0,
+    "nn_dist_cv": -0.5,
+    "numerical_rank": 0.5
+  },
+  "note": "Spearman rho over the available reps (n=3); positive rho means the latent metric tracks generation difficulty in the expected direction."
+}

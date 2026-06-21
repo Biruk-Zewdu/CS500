@@ -1,0 +1,293 @@
+\documentclass[11pt]{article}
+
+% --- Packages (all standard in TeX Live; compiles on Overleaf as-is) ---
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue]{hyperref}
+
+\graphicspath{{./}}   % figure paths are relative to this file (results/)
+
+\title{Does Representation Matter? A Controlled Ablation of\\
+       TSDF, Occupancy, and Triplane Backends for Latent Diffusion}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We isolate the effect of the 3D shape representation inside an SDFusion-style
+two-stage latent-diffusion pipeline. The encoder, vector-quantised (VQ)
+bottleneck, compact $8\times4\times4\times4$ latent, 3D-UNet diffusion model, and
+training budget are held \emph{fixed}; only the decoder, output target, loss, and
+native surface level differ across three variants: TSDF (continuous signed
+distance), occupancy (binary), and triplane (three 2D feature planes $+$ MLP,
+supervised with the TSDF target). On ModelNet40 chairs at $64^3$, TSDF gives the
+best reconstruction (paired, highly significant); occupancy gives substantially
+the best distributional generation metrics (MMD, Coverage, JSD); and triplane,
+under the same constrained latent and limited data, trails on both.
+\end{abstract}
+
+%---------------------------------------------------------------
+\section{Setup}
+All variants share the pipeline of Table~\ref{tab:setup}; only the
+representation-specific parts change. Data: ModelNet40 \emph{chair} category (989
+meshes), voxelised at $64^3$, split 791/98/100. Stage~1 trains a VQ-VAE
+(codebook $K{=}128$, EMA) for 100k steps (batch 16, AdamW, cosine, mixed
+precision), compressing each shape to an $8$-channel $4^3$ latent. Stage~2 trains
+a 3D-UNet DDPM ($T{=}1000$) on those latents for 100k steps; sampling uses 50 DDIM
+steps. The triplane decoder (Option A) is supervised with the same TSDF target as
+the TSDF baseline, so it isolates \emph{how} the shared latent is decoded into a
+field rather than changing the output target.
+
+\begin{table}[htbp]
+\centering
+\caption{What is held fixed vs.\ what changes between the three variants.}
+\label{tab:setup}
+\small
+\begin{tabular}{llll}
+\toprule
+Component & TSDF & Occupancy & Triplane \\
+\midrule
+Encoder / VQ / latent shape & \multicolumn{3}{c}{identical ($8\times4^3$, $K{=}128$)} \\
+Diffusion U-Net / schedule  & \multicolumn{3}{c}{identical ($\sim$7.14M params, $T{=}1000$)} \\
+Training budget             & \multicolumn{3}{c}{identical (100k + 100k steps)} \\
+\midrule
+Target field   & TSDF $\in[-1,1]$ & occupancy $\in\{0,1\}$ & TSDF $\in[-1,1]$ \\
+Decoder        & \texttt{Conv3d}+\texttt{Tanh} (dense) & \texttt{Conv3d} logits (dense) & 3 planes + MLP query \\
+Recon.\ loss   & surf.-weighted $L_1$ & cross-entropy & surf.-weighted $L_1$ \\
+Surface level  & 0.0 & 0.5 & 0.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%---------------------------------------------------------------
+\section{TSDF variant (individual)}
+The TSDF decoder regresses a continuous signed-distance field; the
+surface-weighted $L_1$ loss concentrates capacity on the thin shell around the
+surface, giving a smooth, sub-voxel gradient toward the boundary. Codebook usage
+reaches $\sim$98\%. Table~\ref{tab:tsdf}, Fig.~\ref{fig:tsdf}.
+
+\begin{table}[htbp]
+\centering
+\caption{TSDF variant.}
+\label{tab:tsdf}
+\begin{tabular}{lr}
+\toprule
+Metric & Value \\
+\midrule
+Reconstruction Chamfer $\downarrow$ & 0.04465 \\
+Reconstruction IoU $\uparrow$       & 0.5414 \\
+Generation MMD $\downarrow$         & $0.1004 \pm 0.0014$ \\
+Generation Coverage $\uparrow$      & $0.4733 \pm 0.0249$ \\
+Generation JSD $\downarrow$         & $0.2558 \pm 0.0056$ \\
+VQ-VAE / U-Net params               & 9.89M / 7.14M \\
+Peak VRAM (training)                & $\sim$4.67 GB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{0.48\textwidth}
+  \includegraphics[width=\linewidth]{tsdf/figures/10_vqvae_recon.png}
+  \caption{Reconstructions (mid-slice $z{=}32$).}
+\end{subfigure}\hfill
+\begin{subfigure}{0.48\textwidth}
+  \includegraphics[width=\linewidth]{tsdf/figures/17_generated_surfaces.png}
+  \caption{Generated surfaces (marching cubes @ 0.0).}
+\end{subfigure}
+\caption{TSDF variant: reconstruction quality and generated chairs.}
+\label{fig:tsdf}
+\end{figure}
+
+%---------------------------------------------------------------
+\section{Occupancy variant (individual)}
+The occupancy decoder emits a raw logit per voxel, trained with binary
+cross-entropy; the surface is the $0.5$ iso-surface of the sigmoid probability.
+The binary target yields a simpler latent distribution that the small diffusion
+U-Net covers more easily from only 791 training latents. Table~\ref{tab:occ},
+Fig.~\ref{fig:occ}.
+
+\begin{table}[htbp]
+\centering
+\caption{Occupancy variant.}
+\label{tab:occ}
+\begin{tabular}{lr}
+\toprule
+Metric & Value \\
+\midrule
+Reconstruction Chamfer $\downarrow$ & 0.04696 \\
+Reconstruction IoU $\uparrow$       & 0.5082 \\
+Generation MMD $\downarrow$         & $0.0916 \pm 0.0007$ \\
+Generation Coverage $\uparrow$      & $0.6267 \pm 0.0368$ \\
+Generation JSD $\downarrow$         & $0.1525 \pm 0.0112$ \\
+VQ-VAE / U-Net params               & 9.89M / 7.14M \\
+Peak VRAM (training)                & $\sim$4.64 GB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{0.48\textwidth}
+  \includegraphics[width=\linewidth]{occupancy/figures/10_vqvae_recon.png}
+  \caption{Reconstructions (mid-slice $z{=}32$).}
+\end{subfigure}\hfill
+\begin{subfigure}{0.48\textwidth}
+  \includegraphics[width=\linewidth]{occupancy/figures/17_generated_surfaces.png}
+  \caption{Generated surfaces (marching cubes @ 0.5).}
+\end{subfigure}
+\caption{Occupancy variant: reconstruction quality and generated chairs.}
+\label{fig:occ}
+\end{figure}
+
+%---------------------------------------------------------------
+\section{Triplane variant (individual)}
+The triplane decoder generates three axis-aligned 2D feature planes (XY, XZ, YZ)
+from the shared latent and reads the field at any point by projecting onto each
+plane, bilinearly sampling, summing, and passing through a small MLP (output
+\texttt{Tanh}, TSDF target). Training queries 8192 random points per step; the
+full $64^3$ grid is queried for reconstruction. Notably, with the planes
+collapsed from the $4^3$ latent, this decoder is \emph{lighter} than the dense 3D
+decoder (5.09M vs.\ 9.89M VQ-VAE params). In this controlled, limited-data
+setting it trails on reconstruction and on the aggregate generation metrics
+(Table~\ref{tab:tri}, Fig.~\ref{fig:tri}): the constrained $8\times4^3$ latent
+appears to bottleneck the plane features.
+
+\begin{table}[htbp]
+\centering
+\caption{Triplane variant (TSDF target).}
+\label{tab:tri}
+\begin{tabular}{lr}
+\toprule
+Metric & Value \\
+\midrule
+Reconstruction Chamfer $\downarrow$ & 0.05347 \\
+Reconstruction IoU $\uparrow$       & 0.5079 \\
+Generation MMD $\downarrow$         & $0.1344 \pm 0.0006$ \\
+Generation Coverage $\uparrow$      & $0.5600 \pm 0.0374$ \\
+Generation JSD $\downarrow$         & $0.3018 \pm 0.0079$ \\
+VQ-VAE / U-Net params               & 5.09M / 7.14M \\
+Peak VRAM (training)                & $\sim$2.39 GB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{0.48\textwidth}
+  \includegraphics[width=\linewidth]{triplane/figures/10_vqvae_recon.png}
+  \caption{Reconstructions (mid-slice $z{=}32$).}
+\end{subfigure}\hfill
+\begin{subfigure}{0.48\textwidth}
+  \includegraphics[width=\linewidth]{triplane/figures/17_generated_surfaces.png}
+  \caption{Generated surfaces (marching cubes @ 0.0).}
+\end{subfigure}
+\caption{Triplane variant: reconstruction quality and generated chairs.}
+\label{fig:tri}
+\end{figure}
+
+%---------------------------------------------------------------
+\section{Comparison}
+Table~\ref{tab:compare} and Fig.~\ref{fig:compare} place the three variants side
+by side. TSDF wins both reconstruction metrics; occupancy wins all three
+generation metrics; triplane is dominated on reconstruction (by TSDF) and on the
+aggregate generation metrics (worst MMD and JSD, middling Coverage).
+
+\begin{table}[htbp]
+\centering
+\caption{TSDF vs.\ Occupancy vs.\ Triplane. Generation values are mean$\pm$std
+over 3 independent sample sets of 256 shapes. Best per row in \textbf{bold}.}
+\label{tab:compare}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Metric & TSDF & Occupancy & Triplane & Winner \\
+\midrule
+Reconstruction Chamfer $\downarrow$ & \textbf{0.04465} & 0.04696 & 0.05347 & TSDF \\
+Reconstruction IoU $\uparrow$       & \textbf{0.5414}  & 0.5082  & 0.5079  & TSDF \\
+Generation MMD $\downarrow$         & $0.1004{\pm}0.0014$ & $\mathbf{0.0916{\pm}0.0007}$ & $0.1344{\pm}0.0006$ & Occupancy \\
+Generation Coverage $\uparrow$      & $0.4733{\pm}0.0249$ & $\mathbf{0.6267{\pm}0.0368}$ & $0.5600{\pm}0.0374$ & Occupancy \\
+Generation JSD $\downarrow$         & $0.2558{\pm}0.0056$ & $\mathbf{0.1525{\pm}0.0112}$ & $0.3018{\pm}0.0079$ & Occupancy \\
+VQ-VAE / U-Net params               & 9.89M / 7.14M & 9.89M / 7.14M & 5.09M / 7.14M & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{comparison/metrics_comparison.png}
+\caption{Reconstruction (left two) and generation (right three; mean$\pm$std)
+metrics for the three variants.}
+\label{fig:compare}
+\end{figure}
+
+\subsection{Paired per-shape reconstruction (TSDF vs.\ Occupancy)}
+Because the same 100 test chairs are evaluated by both models, we compare the two
+\emph{output-target} variants paired, which removes between-shape difficulty
+variance. Although the per-shape spread is large ($\pm0.18$ IoU), the paired delta
+is much tighter ($\pm0.047$), so the advantage is decisive: TSDF wins
+$\sim$80\% of chairs with $p\approx10^{-10}$ and a medium-to-large effect size
+(Table~\ref{tab:paired}, Fig.~\ref{fig:paired}). We keep this analysis on the
+clean output-target axis; triplane (a decoder-architecture change) is compared at
+the aggregate level above.
+
+\begin{table}[htbp]
+\centering
+\caption{Paired per-shape reconstruction, TSDF vs.\ Occupancy ($n{=}100$).
+$\Delta=\text{TSDF}-\text{OCC}$. IoU is the cleanest paired metric (identical
+binary ground truth for both).}
+\label{tab:paired}
+\begin{tabular}{lcc}
+\toprule
+ & IoU $\uparrow$ & Chamfer $\downarrow$ \\
+\midrule
+TSDF (mean$\pm$std)        & $0.5414\pm0.1778$ & $0.04457\pm0.00699$ \\
+Occupancy (mean$\pm$std)   & $0.5082\pm0.1809$ & $0.04687\pm0.00671$ \\
+$\Delta$ (mean$\pm$std)    & $+0.0332\pm0.0473$ & $-0.0023\pm0.0031$ \\
+TSDF win rate              & 81\% & 82\% \\
+Wilcoxon signed-rank $p$   & $2.6\times10^{-10}$ & $2.0\times10^{-10}$ \\
+Cohen's $d_z$              & $+0.70$ & $-0.74$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.82\textwidth]{comparison/recon_paired.png}
+\caption{Per-shape scatter (TSDF vs.\ Occupancy; points on the favourable side of
+$y{=}x$) and histograms of the per-shape deltas, for IoU (top) and Chamfer
+(bottom).}
+\label{fig:paired}
+\end{figure}
+
+%---------------------------------------------------------------
+\section{Conclusion}
+Under an otherwise controlled architecture and training budget, the
+representation choice changes the reconstruction--generation trade-off. TSDF
+improves reconstruction quality, while occupancy substantially improves
+distributional generation metrics in this limited-data latent-diffusion setting.
+Triplane, supervised with the TSDF target through the same constrained latent,
+matches neither specialist here---it is dominated on reconstruction by TSDF and
+on the aggregate generation metrics by occupancy.
+
+%---------------------------------------------------------------
+\paragraph{Protocol notes / caveats.}
+Generation error bars are sampling-variance only (3 independent sample sets from
+the same checkpoint); training-variance (multi-seed) bars are deferred.
+Reconstruction is evaluated on the 100-shape test split. Surfaces are extracted in
+each representation's native space (TSDF/triplane zero-crossing, occupancy 0.5
+iso-surface), which preserves sub-voxel precision; the IoU comparison uses an
+identical binary ground truth for all variants. \emph{Axis note:} TSDF vs.\
+occupancy is an \emph{output-target} axis, whereas triplane is a
+\emph{decoder-architecture} axis supervised with the TSDF target; the three are
+reported together as ``representations'' (per the proposal) but do not lie on a
+single axis.
+
+\end{document}

@@ -1,0 +1,62 @@
+{
+  "representation": "occupancy",
+  "config": {
+    "n_gen_per_set": 256,
+    "k_sets": 3,
+    "n_points": 2048,
+    "jsd_grid": 28,
+    "ddim_steps": 50,
+    "seed": 0,
+    "surface_space": "native per-representation (marching cubes @ level 0.5)"
+  },
+  "reconstruction": {
+    "chamfer": 0.04695924375206232,
+    "iou": 0.508212062195236,
+    "n_test": 100
+  },
+  "generation": {
+    "mmd": {
+      "mean": 0.09155192971229553,
+      "std": 0.0006929518923860263,
+      "note": "lower is better"
+    },
+    "cov": {
+      "mean": 0.6266666666666666,
+      "std": 0.0368178700572909,
+      "note": "higher is better (0-1)"
+    },
+    "jsd": {
+      "mean": 0.15251596821841512,
+      "std": 0.011215965196808857,
+      "note": "lower is better (bits)"
+    },
+    "per_set": {
+      "mmd": [
+        0.09066428244113922,
+        0.09163612127304077,
+        0.0923553854227066
+      ],
+      "cov": [
+        0.63,
+        0.67,
+        0.58
+      ],
+      "jsd": [
+        0.13684937269072145,
+        0.158200975645092,
+        0.1624975563194319
+      ],
+      "valid": [
+        256,
+        256,
+        256
+      ]
+    },
+    "reference_set_size": 100
+  },
+  "compute": {
+    "peak_vram_mb_eval": 231,
+    "vqvae_params_m": 9.89,
+    "unet_params_m": 7.14
+  }
+}
